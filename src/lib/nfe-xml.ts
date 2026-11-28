@@ -101,6 +101,12 @@ function fixedDigits(value: unknown, length: number) {
 }
 
 const elementOrder: Record<string, string[]> = {
+  // JSONB can reorder properties. The XML sequence comes from the schema.
+  ICMSSN900: [
+    "orig", "CSOSN", "modBC", "vBC", "pRedBC", "pICMS", "vICMS",
+    "modBCST", "pMVAST", "pRedBCST", "vBCST", "pICMSST", "vICMSST",
+    "vBCFCPST", "pFCPST", "vFCPST", "pCredSN", "vCredICMSSN"
+  ],
   emit: [
     "CNPJ",
     "CPF",
@@ -265,7 +271,16 @@ function serializeObject(name: string, value: JsonObject) {
   const known = new Set([...order, "versao", "Id", "nItem"]);
   const orderedContent = order
     .filter((key) => key in value)
-    .map((key) => serializeElement(key, value[key]));
+    .map((key) => {
+      const child = value[key];
+      if (name === "ICMSSN900" && key === "pICMS" &&
+          (typeof child === "number" || typeof child === "string") &&
+          /^\d+\.\d$/.test(String(child))) {
+        // Meet the XSD minimum without rounding or changing the payload.
+        return serializeElement(key, String(child) + "0");
+      }
+      return serializeElement(key, child);
+    });
   if (name === "infRespTec") {
     return orderedContent.join("");
   }
@@ -758,11 +773,6 @@ function orderSalesReturnItemGroups(infNFe: JsonObject) {
     if (!detail || typeof detail !== 'object') continue;
     reorder(detail, 'DFeReferenciado', ['chaveAcesso', 'nItem']);
     const tax = detail.imposto as Record<string, JsonObject> | undefined;
-    if (tax?.ICMS) reorder(tax.ICMS, 'ICMSSN900', [
-      'orig', 'CSOSN', 'modBC', 'vBC', 'pRedBC', 'pICMS', 'vICMS',
-      'modBCST', 'pMVAST', 'pRedBCST', 'vBCST', 'pICMSST', 'vICMSST',
-      'vBCFCPST', 'pFCPST', 'vFCPST', 'pCredSN', 'vCredICMSSN'
-    ]);
     if (tax?.PIS) reorder(tax.PIS, 'PISOutr', ['CST', 'vBC', 'pPIS', 'qBCProd', 'vAliqProd', 'vPIS']);
     if (tax?.COFINS) reorder(tax.COFINS, 'COFINSOutr', ['CST', 'vBC', 'pCOFINS', 'qBCProd', 'vAliqProd', 'vCOFINS']);
   }
@@ -781,31 +791,6 @@ function orderLuxotticaReturnGroups(infNFe: JsonObject) {
       ...order.filter(key => Object.hasOwn(fields, key)).map(key => [key, fields[key]]),
       ...Object.entries(fields).filter(([key]) => !order.includes(key))
     ]);
-  }
-}
-
-// Repair only explicitly identified warranty shipments. Keep other client flows unchanged.
-function prepareWarrantyShipmentGroups(payload: JsonObject, infNFe: JsonObject) {
-  const meta = payload.metadados;
-  const ide = infNFe.ide as JsonObject;
-  if (!meta || typeof meta !== "object" || Array.isArray(meta) ||
-      (meta as JsonObject).operacao !== "warranty_shipment" ||
-      Number(ide.mod) !== 55 || Number(ide.tpNF) !== 1 || Number(ide.finNFe) !== 1 ||
-      !Array.isArray(infNFe.det)) return;
-  const order = ["orig", "CSOSN", "modBC", "vBC", "pRedBC", "pICMS", "vICMS", "modBCST", "pMVAST", "pRedBCST", "vBCST", "pICMSST", "vICMSST", "vBCFCPST", "pFCPST", "vFCPST", "pCredSN", "vCredICMSSN"];
-  for (const detail of infNFe.det as JsonObject[]) {
-    const tax = detail?.imposto as Record<string, JsonObject> | undefined;
-    const value = tax?.ICMS?.ICMSSN900;
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const fields = value as JsonObject;
-    // Keep unknown fields so XSD still rejects unsupported content.
-    const ordered = Object.fromEntries([
-      ...order.filter(key => Object.hasOwn(fields, key)).map(key => [key, fields[key]]),
-      ...Object.entries(fields).filter(([key]) => !order.includes(key))
-    ]);
-    // Add a missing decimal place without rounding rates with four places.
-    if (/^\d+\.\d$/.test(String(ordered.pICMS))) ordered.pICMS = String(ordered.pICMS) + "0";
-    tax!.ICMS.ICMSSN900 = ordered;
   }
 }
 
@@ -830,11 +815,8 @@ export function generateAndSignNfeXml(
     throw new Error("O payload precisa conter infNFe.ide e infNFe.emit.");
   }
 
-  prepareWarrantyShipmentGroups(payload, infNFe);
   applyHomologationRequiredText(infNFe);
-  // Managed issuance reads JSONB before preparing XML. Property insertion order
-  // is not a fiscal contract. Keep this repair scoped to explicit sales returns;
-  // other clients (including generic tpNF=0 documents) retain their serializer.
+  // Keep ordering of the remaining groups scoped to explicit sales returns.
   if (requestsSalesReturnEntry(payload) && Number((infNFe.ide as JsonObject).mod) === 55) {
     orderSalesReturnItemGroups(infNFe);
   }

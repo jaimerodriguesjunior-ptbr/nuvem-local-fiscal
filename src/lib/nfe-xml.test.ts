@@ -853,13 +853,13 @@ test('ordenacao de devolucao preserva campos invalidos para o XSD rejeitar', () 
   assert.equal(validateNfeXml(result.signedXml).valid, false);
 });
 
-test('tpNF entrada e finalidade devolucao sem opt-in conservam serializacao existente', () => {
+test('devolucao de entrada sem opt-in tambem ordena ICMSSN900', () => {
   const password = 'other-clients';
   const opened = openEncryptedCertificate(encryptCertificateBundle({ pfxBase64: createTestPfx(password).toString('base64'), password }, 'order'), 'order');
   const p: any = reorderedJson(salesReturnXmlFixture(1), 'jsonb');
   delete p.operacao;
   const result = generateAndSignNfeXml(p, opened.privateKeyPem, opened.certificatePem, undefined, returnCsrt);
-  assert.match(result.unsignedXml, /<ICMSSN900><vBC>/);
+  assert.match(result.unsignedXml, /<ICMSSN900><orig>/);
   assert.match(result.unsignedXml, /<DFeReferenciado><chaveAcesso>/);
 });
 
@@ -889,7 +889,7 @@ test('garantia Luxottica ordena impostos apos JSONB sem alterar outras notas', (
   assert.deepEqual(saved, before);
   delete saved.luxottica;
   const unrelated = sign(saved);
-  assert.match(unrelated.unsignedXml, /<ICMSSN900><vBC>/);
+  assert.match(unrelated.unsignedXml, /<ICMSSN900><orig>/);
   assert.match(unrelated.unsignedXml, /<impostoDevol><IPI>/);
   assert.equal(validateNfeXml(unrelated.signedXml).valid, false);
 });
@@ -1239,5 +1239,44 @@ test("ordena ICMSSN900 persistido em JSONB sem alterar valores ou chave", () => 
     (invalid.infNFe.det[0].imposto.ICMS as any).ICMSSN900.invalidField = "keep";
     const bad = generateAndSignNfeXml(invalid, parsed.privateKeyPem, parsed.certificatePem);
     assert.equal(validateNfeXml(bad.signedXml).valid, false);
+  }
+});
+
+test("valida ICMSSN900 em devolucoes de saida com os formatos dos consumidores", () => {
+  const password = "supplier-return-icms";
+  const opened = parsePfx(createTestPfx(password), password);
+  const { infNFe } = salesReturnXmlFixture(1);
+  const sourceKey = "41261008214081000134550010000025051614043987";
+  Object.assign(infNFe.ide, {
+    tpNF: 1, natOp: "DEVOLUCAO DE MERCADORIA", NFref: [{ refNFe: sourceKey }]
+  });
+  for (const detail of infNFe.det) {
+    delete detail.DFeReferenciado;
+    detail.prod.CFOP = "5202";
+    Object.assign(detail.imposto.ICMS.ICMSSN900, { vBC: 10, pICMS: 19.5, vICMS: 1.95 });
+  }
+  Object.assign(infNFe.total.ICMSTot, { vBC: 20, vICMS: 3.9 });
+
+  const returnMetadata = { devolucao: { finalidadeCompra: "revenda", itens: [{ nItem: 1, cfopOrigem: "5102" }] } };
+  const formats = {
+    "otica-gestao": { operacao: "return", chave_origem: sourceKey, itens_origem: [{ line_number: 4, quantidade: 1 }] },
+    "autoeletrica": returnMetadata,
+    "apoio-contabil": returnMetadata,
+    "gestao-otica-pro": undefined
+  };
+  for (const [consumer, metadados] of Object.entries(formats)) {
+    const payload = { ambiente: "producao", infNFe, metadados };
+    const sign = (data: typeof payload) =>
+      generateAndSignNfeXml(data, opened.privateKeyPem, opened.certificatePem, undefined, returnCsrt);
+    const stored = reorderedJson(payload, "jsonb");
+    const before = structuredClone(stored);
+    const result = sign(stored);
+    const direct = sign(payload);
+    assert.equal(result.accessKey, direct.accessKey, consumer);
+    assert.equal(result.signedXml, direct.signedXml, consumer);
+    assert.equal(result.signatureValid, true, consumer);
+    assert.equal(result.unsignedXml.match(/<pICMS>19\.50<\/pICMS>/g)?.length, 2, consumer);
+    assert.deepEqual(validateNfeXml(result.signedXml).errors, [], consumer);
+    assert.deepEqual(stored, before, consumer);
   }
 });
