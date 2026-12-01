@@ -79,6 +79,7 @@ export class RecoveryController {
     }
     try {
       const preflight=reconcileConsultation(managedRecoveryDocument(current),await this.transport.consult(current.document));
+      if (preflight.state==='rejected') return this.apply(current,{state:'manual_review',origin:'local',code:'RECOVERY_REJECTION_BEFORE_SEND'},token);
       if (preflight.state!=='pending' || preflight.code!=='217') return this.apply(current,preflight,token);
       const intent=await this.repository.transition(current,'send_started',current.document,'central','SEND_STARTED',token);
       if (!intent) return this.latest(current);
@@ -101,7 +102,7 @@ export class RecoveryController {
     return saved;
   }
 
-  private async apply(current: ManagedDocument, decision: RecoveryDecision | {state:'rejected';origin:'sefaz';code:string;evidenceXml:string},
+  private async apply(current: ManagedDocument, decision: RecoveryDecision,
     token:string):Promise<ManagedDocument> {
     let document={...current.document,updatedAt:new Date().toISOString()};
     const phase:ManagedPhase=decision.state;

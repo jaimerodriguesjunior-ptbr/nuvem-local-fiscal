@@ -20,6 +20,7 @@ export type RecoveryDocument = RecoveryIdentity & {
 export type RecoveryDecision =
   | { state: "authorized"; origin: "sefaz"; code: "100" | "150";
       protocol: string; processedXml: string; evidenceXml: string }
+  | { state: "rejected"; origin: "sefaz"; code: string; evidenceXml: string }
   | { state: "pending"; origin: "transport" | "sefaz"; code: string }
   | { state: "manual_review"; origin: "local"; code: string };
 

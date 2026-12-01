@@ -83,6 +83,7 @@ export function reconcileConsultation(document: RecoveryDocument, responseXml: s
     const code = text(result, NFE, "cStat");
     const protocols = result.getElementsByTagNameNS(NFE, "protNFe");
     if (protocols.length === 0) {
+      if (code === "232") return { state: "rejected", origin: "sefaz", code, evidenceXml: responseXml };
       return { state: "pending", origin: "sefaz", code };
     }
     const protocolNode = one(result, NFE, "protNFe");
@@ -91,6 +92,7 @@ export function reconcileConsultation(document: RecoveryDocument, responseXml: s
     if (info.parentNode !== protocolNode || text(info, NFE, "tpAmb") !== "1" ||
         text(info, NFE, "chNFe") !== document.accessKey) throw new Error("protocol_identity_mismatch");
     const protocolCode = text(info, NFE, "cStat");
+    if (code === "232" && protocolCode === code) return { state: "rejected", origin: "sefaz", code, evidenceXml: responseXml };
     if (!["100", "150"].includes(protocolCode)) return { state: "pending", origin: "sefaz", code: protocolCode };
     if (!["100", "150"].includes(code)) throw new Error("inconsistent_consultation_status");
     const protocol = text(info, NFE, "nProt");
@@ -114,13 +116,19 @@ export function reconcileConsultation(document: RecoveryDocument, responseXml: s
  * preassembled nfeProc.
  */
 export function reconcileInitialAuthorization(document: RecoveryDocument, responseXml: string):
-  RecoveryDecision | { state: "rejected"; origin: "sefaz"; code: string; evidenceXml: string } {
+  RecoveryDecision {
   try {
     validateRecoveryDocument(document);
     const response = parse(responseXml);
     const batch = one(response, NFE, "retEnviNFe");
     if (text(batch,NFE,"tpAmb")!=="1") throw new Error("wrong_environment");
     const batchCode=text(batch,NFE,'cStat');
+    // The transport sends one frozen NF-e in a synchronous request. For 232,
+    // SEFAZ can reject that request without returning a receipt or protocol.
+    if (batchCode === "232" && batch.getElementsByTagNameNS(NFE,"protNFe").length === 0 &&
+        batch.getElementsByTagNameNS(NFE,"nRec").length === 0) {
+      return { state: "rejected", origin: "sefaz", code: batchCode, evidenceXml: responseXml };
+    }
     if(batchCode!=='104') return {state:'pending',origin:'sefaz',code:batchCode};
     const protocols = batch.getElementsByTagNameNS(NFE,"protNFe");
     if (protocols.length===0) return {state:"pending",origin:"sefaz",code:text(batch,NFE,"cStat")};
