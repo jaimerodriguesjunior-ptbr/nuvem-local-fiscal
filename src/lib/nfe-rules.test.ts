@@ -136,6 +136,24 @@ test("NF-e aceita remessa em garantia como operacao normal sem RTC", () => {
   }
 });
 
+test("NF-e aceita retorno de conserto com referencia e destino correspondente", () => {
+  for (const [cfop, idDest] of [["5916", 1], ["6916", 2]] as const) {
+    const ide = {
+      finNFe: 1, tpNF: 1, idDest,
+      NFref: [{ refNFe: "41260612345678000195550010000001231000001234" }]
+    };
+    const validate = (changes: Record<string, unknown>) =>
+      validateNfeEmissionPayload(nfePayloadWithItem({ ...ide, ...changes }, cfop));
+
+    assert.deepEqual(validate({}).issues, []);
+    assert.equal(validate({ NFref: [] }).issues[0]?.code, "missing_document_reference");
+    assert.equal(validate({ NFref: [{ refNFe: "123" }] }).issues[0]?.code, "invalid_document_reference_key");
+    assert.equal(validate({ idDest: 3 - idDest }).issues[0]?.code, "invalid_repair_return_destination");
+    assert.equal(validate({ tpNF: 0 }).issues[0]?.code, "invalid_repair_return_destination");
+    assert.equal(validate({ finNFe: 4 }).issues[0]?.code, "unsupported_mvp_nfe_cfop");
+  }
+});
+
 test("NF-e bloqueia complemento e ajuste no MVP mesmo com NFref valido", () => {
   for (const finality of [2, 3, 5, 6]) {
     const result = validateNfeEmissionPayload(

@@ -73,6 +73,7 @@ const nfeMvpSaleCfops = new Set([
   "6915",
   "6949"
 ]);
+const repairReturnDestinations = new Map([["5916", "1"], ["6916", "2"]]);
 const nfeMvpReturnCfops = new Set([
   "5202",
   "6202",
@@ -200,6 +201,18 @@ export function validateNfeEmissionPayload(payload: JsonObject): NfeValidationRe
     const item = asObject(detail);
     const product = asObject(item?.prod);
     const cfop = text(product?.CFOP);
+    const repairDestination = repairReturnDestinations.get(cfop);
+    if (repairDestination && finality === "1") {
+      if (text(ide.tpNF) !== "1" || text(ide.idDest) !== repairDestination) {
+        pushIssue(issues, "invalid_repair_return_destination", `infNFe.det[${index}].prod.CFOP`,
+          "Retorno de conserto exige saida interna (5916) ou interestadual (6916).");
+      }
+      if (!asArray(ide.NFref).some((ref) => text(asObject(ref)?.refNFe))) {
+        pushIssue(issues, "missing_document_reference", "infNFe.ide.NFref",
+          "Informe a chave da NF-e de remessa em refNFe para o retorno de conserto.");
+      }
+      return;
+    }
     const itemMeta = returnMeta.manualCfopOverrideV1 === true
       ? manualReturnItemMetadata(returnMeta, item ?? {}, index)
       : returnItemMetadata(returnMeta, item ?? {}, index);
